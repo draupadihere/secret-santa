@@ -1,8 +1,10 @@
 import { Link } from 'react-router-dom'
+import SantaMark from '../components/SantaMark'
 
 export default function Home() {
   return (
-    <section>
+    <section className="home-hero">
+      <SantaMark className="home-santa" />
       <h1 className="brand">
         Secret <span>Santa</span>
       </h1>

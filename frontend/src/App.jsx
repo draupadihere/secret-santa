@@ -10,6 +10,7 @@ import PassPhone from './pages/PassPhone'
 export default function App() {
   return (
     <div className="app-shell">
+      <div className="festive-glow" aria-hidden="true" />
       <Snow />
       <main className="app-content">
         <Routes>
