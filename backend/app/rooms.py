@@ -14,6 +14,8 @@ from fastapi import WebSocket
 
 from .derange import derange
 
+LEAVE_GRACE_SEC = 1.5
+
 
 class SeatStatus(str, Enum):
     WAITING = "waiting"
@@ -39,6 +41,7 @@ class Seat:
     status: SeatStatus = SeatStatus.WAITING
     member_token: str | None = None
     ws: WebSocket | None = field(default=None, repr=False)
+    leave_task: asyncio.Task | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -112,6 +115,7 @@ class RoomStore:
         return self._rooms.get(code.upper().strip())
 
     def join(self, code: str, name: str, member_token: str | None = None) -> tuple[Room, Seat, str]:
+        """Claim a roster name. Each seat always gets its own unique member token."""
         room = self.get(code)
         if room is None:
             raise KeyError("Room not found")
@@ -123,10 +127,19 @@ class RoomStore:
             raise ValueError("That name is not on this room's roster")
 
         seat = room.seats[match]
-        if seat.status == SeatStatus.JOINED and seat.member_token and seat.member_token != member_token:
+        # Only reuse a token when it already belongs to THIS seat (rejoin / refresh).
+        token_ok = bool(member_token and seat.member_token == member_token)
+        if seat.status == SeatStatus.JOINED and seat.member_token and not token_ok:
             raise PermissionError("That elf is already here")
 
-        token = member_token or seat.member_token or secrets.token_urlsafe(24)
+        token = seat.member_token if token_ok else secrets.token_urlsafe(24)
+        # Ensure this token cannot identify any other seat.
+        for other in room.seats.values():
+            if other is not seat and other.member_token == token:
+                other.member_token = None
+                if other.status == SeatStatus.JOINED and other.ws is None:
+                    other.status = SeatStatus.LEFT
+
         seat.member_token = token
         seat.status = SeatStatus.JOINED
         return room, seat, token
@@ -137,10 +150,52 @@ class RoomStore:
             return None
         for seat in room.seats.values():
             if seat.member_token == member_token:
+                self._cancel_leave(seat)
                 seat.status = SeatStatus.LEFT
                 seat.ws = None
                 return room
         return room
+
+    def seat_for_token(self, room: Room, member_token: str) -> Seat | None:
+        for seat in room.seats.values():
+            if seat.member_token and seat.member_token == member_token:
+                return seat
+        return None
+
+    def attach_guest(self, room: Room, seat: Seat, websocket: WebSocket) -> None:
+        self._cancel_leave(seat)
+        seat.ws = websocket
+        seat.status = SeatStatus.JOINED
+
+    def schedule_guest_leave(self, room: Room, seat: Seat, websocket: WebSocket) -> None:
+        """Mark left after a short grace so React Strict Mode / quick refresh can reconnect."""
+        if seat.ws is not websocket:
+            return
+        seat.ws = None
+        if room.status != RoomStatus.LOBBY:
+            return
+
+        self._cancel_leave(seat)
+
+        async def _leave() -> None:
+            try:
+                await asyncio.sleep(LEAVE_GRACE_SEC)
+            except asyncio.CancelledError:
+                return
+            if seat.ws is not None:
+                return
+            if room.status != RoomStatus.LOBBY:
+                return
+            if seat.status != SeatStatus.LEFT:
+                seat.status = SeatStatus.LEFT
+                await self.broadcast(room, {"type": "member.left", "room": room.public_state()})
+
+        seat.leave_task = asyncio.create_task(_leave())
+
+    def _cancel_leave(self, seat: Seat) -> None:
+        if seat.leave_task is not None and not seat.leave_task.done():
+            seat.leave_task.cancel()
+        seat.leave_task = None
 
     def draw(self, code: str, host_token: str) -> Room:
         room = self.get(code)
@@ -174,13 +229,20 @@ class RoomStore:
             raise KeyError("Room not found")
         if room.status != RoomStatus.DRAWN:
             raise PermissionError("Draw has not happened yet")
-        for seat in room.seats.values():
-            if seat.member_token == member_token:
-                santa = room.assignments.get(seat.name)
-                if not santa:
-                    raise RuntimeError("Assignment missing")
-                return santa
-        raise PermissionError("Unknown member")
+
+        matches = [seat for seat in room.seats.values() if seat.member_token == member_token]
+        if not matches:
+            raise PermissionError("Unknown member")
+        if len(matches) > 1:
+            raise PermissionError("Member session is ambiguous — rejoin and pick your name")
+
+        seat = matches[0]
+        santa = room.assignments.get(seat.name)
+        if not santa:
+            raise RuntimeError("Assignment missing")
+        if santa == seat.name:
+            raise RuntimeError("Invalid draw: someone drew themselves")
+        return santa
 
     async def broadcast(self, room: Room, event: dict[str, Any], *, skip: WebSocket | None = None) -> None:
         sockets: list[WebSocket] = []
@@ -199,11 +261,22 @@ class RoomStore:
             except Exception:
                 dead.append(ws)
 
+        if not dead:
+            return
+
+        marked_left = False
         if room.host_ws in dead:
             room.host_ws = None
         for seat in room.seats.values():
             if seat.ws in dead:
                 seat.ws = None
+                if room.status == RoomStatus.LOBBY and seat.status == SeatStatus.JOINED:
+                    seat.status = SeatStatus.LEFT
+                    marked_left = True
+
+        if marked_left:
+            # Notify remaining live sockets about presence cleanup (avoid re-entry on same dead set).
+            await self.broadcast(room, {"type": "member.left", "room": room.public_state()})
 
 
 store = RoomStore()

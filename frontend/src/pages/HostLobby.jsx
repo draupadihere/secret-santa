@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { QRCodeSVG } from 'qrcode.react'
+import RevealCard from '../components/RevealCard'
 import RosterList from '../components/RosterList'
 import TossButton from '../components/TossButton'
-import { drawRoom, getRoom, reshuffleRoom, roomSocketUrl } from '../api'
+import useRoomLive from '../hooks/useRoomLive'
+import { drawRoom, reshuffleRoom, revealSanta } from '../api'
+import { loadHostSession } from '../session'
 
 export default function HostLobby() {
   const { code } = useParams()
@@ -12,53 +15,35 @@ export default function HostLobby() {
   const [tossing, setTossing] = useState(false)
   const [copied, setCopied] = useState(false)
 
-  const hostToken = useMemo(() => {
-    try {
-      const raw = localStorage.getItem(`santa-host-${code}`)
-      return raw ? JSON.parse(raw).hostToken : ''
-    } catch {
-      return ''
-    }
-  }, [code])
+  const hostSession = useMemo(() => loadHostSession(code), [code])
+  const hostToken = hostSession?.hostToken || ''
+  const memberSession = hostSession?.memberToken
+    ? { memberToken: hostSession.memberToken, name: hostSession.memberName, code }
+    : null
 
   const joinUrl = useMemo(() => {
     const url = new URL(`/join/${code}`, window.location.origin)
     return url.toString()
   }, [code])
 
-  useEffect(() => {
-    let ws
-    let cancelled = false
-
-    async function boot() {
-      try {
-        const data = await getRoom(code)
-        if (!cancelled) setRoom(data)
-      } catch (err) {
-        if (!cancelled) setError(err.message || 'Room not found')
-        return
-      }
-
-      if (!hostToken) return
-
-      ws = new WebSocket(roomSocketUrl(code, 'host', hostToken))
-      ws.onmessage = (event) => {
-        const msg = JSON.parse(event.data)
-        if (msg.room) setRoom(msg.room)
-        if (msg.type === 'draw.started') setTossing(true)
-        if (msg.type === 'draw.completed' || msg.type === 'room.reshuffled') {
-          setTimeout(() => setTossing(false), 400)
-        }
-      }
-      ws.onerror = () => setError('Live updates disconnected — refresh if the roster looks stale.')
+  const sockets = useMemo(() => {
+    const list = []
+    if (hostToken) list.push({ role: 'host', token: hostToken })
+    if (memberSession?.memberToken) {
+      list.push({ role: 'guest', token: memberSession.memberToken })
     }
+    return list
+  }, [hostToken, memberSession])
 
-    boot()
-    return () => {
-      cancelled = true
-      ws?.close()
-    }
-  }, [code, hostToken])
+  useRoomLive({
+    code,
+    sockets,
+    enabled: Boolean(hostToken),
+    onRoom: setRoom,
+    onDrawStarted: () => setTossing(true),
+    onDrawEnded: () => setTimeout(() => setTossing(false), 400),
+    onError: setError,
+  })
 
   async function handleDraw() {
     setError('')
@@ -112,11 +97,17 @@ export default function HostLobby() {
   const ready = Boolean(room?.drawReady)
   const drawn = room?.status === 'drawn'
   const pct = room ? Math.round((room.joinedCount / room.partySize) * 100) : 0
+  const inDraw = Boolean(memberSession?.memberToken)
 
   return (
     <section className="stack">
-      <Link to="/" className="btn btn-ghost" style={{ alignSelf: 'start' }}>
-        ← Home
+      <Link
+        to="/create"
+        state={{ mode: 'online', names: room?.roster?.map((s) => s.name) || undefined }}
+        className="btn btn-ghost"
+        style={{ alignSelf: 'start' }}
+      >
+        ← Back
       </Link>
 
       <h1 className="brand" style={{ fontSize: 'clamp(2.2rem, 7vw, 3.2rem)' }}>
@@ -144,6 +135,7 @@ export default function HostLobby() {
           {room
             ? `${room.joinedCount} of ${room.partySize} elves have checked in.`
             : 'Loading roster…'}
+          {inDraw ? ` You’re in as ${memberSession.name}.` : ''}
         </p>
         <div className="progress" aria-hidden="true">
           <span style={{ width: `${pct}%` }} />
@@ -156,8 +148,18 @@ export default function HostLobby() {
           <div className="stack" style={{ textAlign: 'center' }}>
             <h2>Draw complete</h2>
             <p className="muted">
-              Friends can unwrap their Secret Santa on their own phones. Reshuffle only if you need a fresh draw.
+              {inDraw
+                ? 'Unwrap your Secret Santa below. Friends can unwrap on their own phones. Reshuffle only if you need a fresh draw.'
+                : 'Friends can unwrap their Secret Santa on their own phones. Reshuffle only if you need a fresh draw.'}
             </p>
+            {inDraw ? (
+              <RevealCard
+                onReveal={async () => {
+                  const data = await revealSanta(code, memberSession.memberToken)
+                  return data.santaFor
+                }}
+              />
+            ) : null}
             <TossButton
               ready
               tossing={tossing}

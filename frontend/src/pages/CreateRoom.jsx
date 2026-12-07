@@ -1,18 +1,29 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import NameForm from '../components/NameForm'
-import { createRoom } from '../api'
+import { createRoom, joinRoom } from '../api'
+import { saveHostSession, saveMemberSession } from '../session'
 
 export default function CreateRoom() {
   const navigate = useNavigate()
-  const [mode, setMode] = useState(null)
+  const location = useLocation()
+  const restored = location.state || {}
+  const [mode, setMode] = useState(restored.mode || null)
+  const [draftNames] = useState(restored.names || null)
 
-  async function handleOnline(names) {
+  async function handleOnline(names, hostName) {
     const data = await createRoom(names)
-    localStorage.setItem(
-      `santa-host-${data.code}`,
-      JSON.stringify({ hostToken: data.hostToken, code: data.code }),
-    )
+    const hostSession = { hostToken: data.hostToken, code: data.code }
+
+    if (hostName) {
+      const joined = await joinRoom(data.code, hostName)
+      hostSession.memberToken = joined.memberToken
+      hostSession.memberName = joined.name
+      // Also seed guest session so host can open /lobby on this device if needed.
+      saveMemberSession(data.code, { memberToken: joined.memberToken, name: joined.name })
+    }
+
+    saveHostSession(data.code, hostSession)
     navigate(`/host/${data.code}`)
   }
 
@@ -42,7 +53,7 @@ export default function CreateRoom() {
             </button>
             <button type="button" className="choice" onClick={() => setMode('online')}>
               <h2>Online room</h2>
-              <p>Free anonymous lobby with a room code and QR — friends join on their own phones.</p>
+              <p>Create a lobby with a room code and QR. Friends join on their own phones.</p>
             </button>
           </div>
         </>
@@ -55,11 +66,14 @@ export default function CreateRoom() {
           <p className="step-note">
             {mode === 'phone'
               ? 'Add unique names, then toss Santa’s sack on this device.'
-              : 'Add unique names for the roster. Friends will pick their name when they join.'}
+              : 'Add unique names for the roster. Include yourself to join the draw automatically — friends pick their name when they join.'}
           </p>
           <NameForm
+            key={`${mode}-${draftNames?.join('|') || 'new'}`}
+            initialNames={draftNames}
             submitLabel={mode === 'phone' ? 'Continue to toss' : 'Create room'}
             onSubmit={mode === 'phone' ? handlePhone : handleOnline}
+            includeHost={mode === 'online'}
           />
         </div>
       )}

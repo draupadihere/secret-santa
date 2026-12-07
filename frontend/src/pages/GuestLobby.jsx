@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import RevealCard from '../components/RevealCard'
-import { getRoom, revealSanta, roomSocketUrl } from '../api'
+import useRoomLive from '../hooks/useRoomLive'
+import { revealSanta } from '../api'
+import { loadMemberSession } from '../session'
 
 export default function GuestLobby() {
   const { code } = useParams()
@@ -9,47 +11,22 @@ export default function GuestLobby() {
   const [error, setError] = useState('')
   const [tossing, setTossing] = useState(false)
 
-  const session = useMemo(() => {
-    try {
-      const raw = localStorage.getItem(`santa-member-${code}`)
-      return raw ? JSON.parse(raw) : null
-    } catch {
-      return null
-    }
-  }, [code])
+  const session = useMemo(() => loadMemberSession(code), [code])
 
-  useEffect(() => {
-    let ws
-    let cancelled = false
+  const sockets = useMemo(
+    () => (session?.memberToken ? [{ role: 'guest', token: session.memberToken }] : []),
+    [session],
+  )
 
-    async function boot() {
-      try {
-        const data = await getRoom(code)
-        if (!cancelled) setRoom(data)
-      } catch (err) {
-        if (!cancelled) setError(err.message || 'Room not found')
-        return
-      }
-
-      if (!session?.memberToken) return
-
-      ws = new WebSocket(roomSocketUrl(code, 'guest', session.memberToken))
-      ws.onmessage = (event) => {
-        const msg = JSON.parse(event.data)
-        if (msg.room) setRoom(msg.room)
-        if (msg.type === 'draw.started') setTossing(true)
-        if (msg.type === 'draw.completed' || msg.type === 'room.reshuffled') {
-          setTimeout(() => setTossing(false), 500)
-        }
-      }
-    }
-
-    boot()
-    return () => {
-      cancelled = true
-      ws?.close()
-    }
-  }, [code, session])
+  useRoomLive({
+    code,
+    sockets,
+    enabled: Boolean(session?.memberToken),
+    onRoom: setRoom,
+    onDrawStarted: () => setTossing(true),
+    onDrawEnded: () => setTimeout(() => setTossing(false), 500),
+    onError: setError,
+  })
 
   if (!session?.memberToken) {
     return (

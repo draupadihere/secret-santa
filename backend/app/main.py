@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .derange import derange
-from .rooms import SeatStatus, store
+from .rooms import store
 
 app = FastAPI(title="Secret Santa")
 
@@ -155,16 +155,11 @@ async def room_ws(websocket: WebSocket, code: str, role: str = "guest", token: s
             return
         room.host_ws = websocket
     else:
-        matched_seat = None
-        for seat in room.seats.values():
-            if seat.member_token and seat.member_token == token:
-                matched_seat = seat
-                break
+        matched_seat = store.seat_for_token(room, token)
         if matched_seat is None:
             await websocket.close(code=4403)
             return
-        matched_seat.ws = websocket
-        matched_seat.status = SeatStatus.JOINED
+        store.attach_guest(room, matched_seat, websocket)
         seat_name = matched_seat.name
         await store.broadcast(room, {"type": "member.joined", "room": room.public_state()})
 
@@ -182,11 +177,5 @@ async def room_ws(websocket: WebSocket, code: str, role: str = "guest", token: s
             room.host_ws = None
         elif seat_name:
             seat = room.seats.get(seat_name)
-            if seat and seat.ws is websocket:
-                seat.ws = None
-                if room.status.value == "lobby":
-                    seat.status = SeatStatus.LEFT
-                await store.broadcast(
-                    room,
-                    {"type": "member.left", "room": room.public_state()},
-                )
+            if seat:
+                store.schedule_guest_leave(room, seat, websocket)

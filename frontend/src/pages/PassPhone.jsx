@@ -51,7 +51,11 @@ export default function PassPhone() {
   return (
     <section className="stack">
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <button type="button" className="btn btn-ghost" onClick={() => navigate('/create')}>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => navigate('/create', { state: { mode: 'phone', names } })}
+        >
           ← Back
         </button>
       </div>
@@ -99,7 +103,7 @@ export default function PassPhone() {
             Make sure only {current} can see the screen, then unwrap.
           </p>
           <button type="button" className="btn btn-primary" onClick={() => setHandoff(false)}>
-            I’m {current} — continue
+            I’m {current}. Continue!
           </button>
         </div>
       ) : (

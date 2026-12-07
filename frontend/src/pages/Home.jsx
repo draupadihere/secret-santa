@@ -7,7 +7,7 @@ export default function Home() {
         Secret <span>Santa</span>
       </h1>
       <p className="lede">
-        Draw names without spoiling the magic — pass one phone around, or open a live room your friends can join.
+        Draw names without spoiling the magic; pass one phone around, or open a live room your friends can join.
       </p>
 
       <div className="choice-grid two">

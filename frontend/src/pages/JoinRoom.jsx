@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import NameSelect from '../components/NameSelect'
 import { getRoom, joinRoom } from '../api'
+import { priorTokenForName, saveMemberSession } from '../session'
 
 export default function JoinRoom() {
   const { code: routeCode } = useParams()
@@ -57,13 +59,8 @@ export default function JoinRoom() {
     setError('')
     setLoading(true)
     try {
-      const saved = localStorage.getItem(`santa-member-${code}`)
-      const prior = saved ? JSON.parse(saved) : null
-      const data = await joinRoom(code, name, prior?.memberToken)
-      localStorage.setItem(
-        `santa-member-${data.room.code}`,
-        JSON.stringify({ memberToken: data.memberToken, name: data.name, code: data.room.code }),
-      )
+      const data = await joinRoom(code, name, priorTokenForName(code, name))
+      saveMemberSession(data.room.code, { memberToken: data.memberToken, name: data.name })
       navigate(`/lobby/${data.room.code}`)
     } catch (err) {
       setError(err.message || 'Could not join')
@@ -117,22 +114,13 @@ export default function JoinRoom() {
                 <label className="label" htmlFor="your-name">
                   Who are you?
                 </label>
-                <select
+                <NameSelect
                   id="your-name"
-                  className="field"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  options={selectableNames}
+                  onChange={setName}
                   required
-                >
-                  <option value="" disabled>
-                    Pick your name
-                  </option>
-                  {selectableNames.map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
               {error ? <div className="error">{error}</div> : null}
               <div className="row">
