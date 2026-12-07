@@ -22,8 +22,8 @@ export default function HostLobby() {
     : null
 
   const joinUrl = useMemo(() => {
-    const url = new URL(`/join/${code}`, window.location.origin)
-    return url.toString()
+    const path = `${import.meta.env.BASE_URL}join/${code}`.replace(/\/{2,}/g, '/')
+    return new URL(path, window.location.origin).toString()
   }, [code])
 
   const sockets = useMemo(() => {

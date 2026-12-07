@@ -1,5 +1,11 @@
+const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
+
+function apiUrl(path) {
+  return `${API_BASE}${path}`
+}
+
 async function request(path, options = {}) {
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     ...options,
   })
@@ -61,8 +67,15 @@ export function revealSanta(code, memberToken) {
 }
 
 export function roomSocketUrl(code, role, token) {
-  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
-  const host = window.location.host
   const params = new URLSearchParams({ role, token })
-  return `${proto}://${host}/ws/${encodeURIComponent(code)}?${params}`
+  const path = `/ws/${encodeURIComponent(code)}?${params}`
+
+  if (API_BASE) {
+    const base = new URL(API_BASE)
+    const proto = base.protocol === 'https:' ? 'wss:' : 'ws:'
+    return `${proto}//${base.host}${path}`
+  }
+
+  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
+  return `${proto}://${window.location.host}${path}`
 }
