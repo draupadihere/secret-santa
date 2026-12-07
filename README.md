@@ -1,5 +1,7 @@
 # Secret Santa
 
+## [Live app](https://draupadihere.github.io/secret-santa/)
+
 React + FastAPI app for a Christmas Secret Santa draw.
 
 ## Modes
