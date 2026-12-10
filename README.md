@@ -1,6 +1,6 @@
 # Secret Santa
 
-## [Live app](https://draupadihere.github.io/secret-santa/)
+## [Live app](https://my-secret-santa.duckdns.org/)
 
 React + FastAPI app for a Christmas Secret Santa draw.
 
@@ -39,16 +39,19 @@ Open http://localhost:5173 — Vite proxies `/api` and `/ws` to the API.
 - **Online host** → share code/QR/link → live roster → toss when everyone has joined → guests unwrap privately
 - **Join** → code → pick your roster name → wait → flip card after the draw
 
-## Deploy
+## Deploy (AWS EC2)
 
-| Component | Platform | Notes |
-| --- | --- | --- |
-| Frontend | GitHub Pages | `https://draupadihere.github.io/secret-santa/` |
-| Backend | Render free | WebSockets OK; spins down after ~15 min idle |
-| Database | None | Rooms are in-memory (lost on restart/spin-down) |
+Single EC2 host: nginx serves the frontend and proxies `/api` + `/ws` to FastAPI.
 
-### Free-tier caveats
+```powershell
+aws configure   # once: access key, secret, region (e.g. us-east-1)
+.\deploy\aws\deploy.ps1
+```
 
-- First request after idle can take ~1 minute (Render cold start).
-- Online rooms live only in memory — they vanish on spin-down, redeploy, or restart.
-- Keep the lobby active (WebSocket pings help) while friends are joining.
+Details: [deploy/aws/README.md](deploy/aws/README.md).
+
+Rooms stay in memory (lost on instance reboot). No separate database.
+
+### Legacy hosts
+
+GitHub Pages + Render were the previous free stack; disable Pages and delete the Render service after the EC2 URL works.
